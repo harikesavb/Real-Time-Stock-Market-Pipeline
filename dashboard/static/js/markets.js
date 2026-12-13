@@ -132,7 +132,7 @@ function buildMap() {
       node.type = "button";
       node.setAttribute("aria-label", `${stock.symbol}, ${stock.name}`);
       const percent = el("span", "tile-percent", "");
-      node.append(el("span", "tile-symbol", stock.symbol), percent);
+      node.append(el("span", "tile-symbol", stock.symbol.replace("-USD", "")), percent);
       node.addEventListener("click", () => openStock(stock.symbol));
       node.addEventListener("pointerenter", (event) => event.pointerType === "mouse" && showHoverCard(stock.symbol, node));
       node.addEventListener("pointerleave", hideHoverCard);

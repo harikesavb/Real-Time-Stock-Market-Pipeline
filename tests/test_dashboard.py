@@ -96,4 +96,5 @@ def test_removed_alert_stays_silent():
 def test_symbols_outside_the_universe_get_a_name_and_sector():
     assert app.describe("^GSPC") == app.Stock("^GSPC", "S&P 500", "Index")
     assert app.describe("^FTSE") == app.Stock("^FTSE", "^FTSE", "Index")
-    assert app.describe("BTC-USD").sector == "Crypto"
+    assert app.describe("BTC-USD") == app.Stock("BTC-USD", "Bitcoin", "Crypto")
+    assert app.describe("NEW-USD") == app.Stock("NEW-USD", "NEW-USD", "Crypto")

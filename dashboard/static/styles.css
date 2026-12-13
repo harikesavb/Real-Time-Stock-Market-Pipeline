@@ -202,6 +202,7 @@ main { flex: 1; width: 100%; max-width: 1920px; margin: 0 auto; padding: 12px 20
 .rows button:hover { background: var(--hover); }
 .rows .value { text-align: right; white-space: nowrap; }
 .who { display: flex; gap: 8px; min-width: 0; align-items: baseline; }
+.who b { white-space: nowrap; }
 .who .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 table { width: 100%; border-collapse: collapse; }

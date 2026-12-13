@@ -82,13 +82,22 @@ INDEX_NAMES = {
     "^RUT": "Russell 2000",
     "^VIX": "Volatility (VIX)",
 }
+CRYPTO_NAMES = {
+    "BTC-USD": "Bitcoin",
+    "ETH-USD": "Ethereum",
+    "SOL-USD": "Solana",
+    "BNB-USD": "BNB",
+    "LTC-USD": "Litecoin",
+}
 
 
 def describe(symbol: str) -> Stock:
     """Name and sector of a symbol that is not in the S&P 500 list."""
     if symbol.startswith("^"):
         return Stock(symbol, INDEX_NAMES.get(symbol, symbol), "Index")
-    return Stock(symbol, symbol, "Crypto" if symbol.endswith("-USD") else "Other")
+    if symbol.endswith("-USD"):
+        return Stock(symbol, CRYPTO_NAMES.get(symbol, symbol), "Crypto")
+    return Stock(symbol, symbol, "Other")
 
 
 def load_stocks(setting: str) -> list[Stock]:
