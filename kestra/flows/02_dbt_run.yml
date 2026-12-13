@@ -1,6 +1,13 @@
 id: 02_dbt_run
 namespace: stock_pipeline
-description: Execute dbt run inside the reusable dbt container every five minutes.
+description: >-
+  Rebuild the dbt models every five minutes. Minutes 0, 15, 30 and 45 are left to
+  04_full_pipeline. Two dbt runs must not rebuild the same views at once, so a run
+  started by hand waits for the current one.
+
+concurrency:
+  limit: 1
+  behavior: QUEUE
 
 inputs:
   - id: emit_downstream_trigger
@@ -27,17 +34,7 @@ tasks:
       POSTGRES_DB: "{{ envs.postgres_db }}"
       DBT_PROFILES_DIR: /app/dbt_project
     commands:
-      - |
-        cd /app/dbt_project
-        dbt run --project-dir /app/dbt_project --profiles-dir /app/dbt_project > /tmp/dbt_run.log 2>&1
-        status=$?
-        cat /tmp/dbt_run.log
-        if [ "$status" -ne 0 ]; then
-          echo "dbt run failed. Failed models:"
-          grep -E "Failure in model|ERROR creating" /tmp/dbt_run.log || echo "Unable to parse failed models from dbt output."
-          exit "$status"
-        fi
-        echo "dbt run completed successfully."
+      - dbt run --project-dir /app/dbt_project --profiles-dir /app/dbt_project
 
 outputs:
   - id: emit_downstream_trigger
@@ -47,4 +44,4 @@ outputs:
 triggers:
   - id: every_five_minutes
     type: io.kestra.plugin.core.trigger.Schedule
-    cron: "*/5 * * * *"
+    cron: "5,10,20,25,35,40,50,55 * * * *"

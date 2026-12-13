@@ -1,0 +1,12 @@
+version: 2
+
+seeds:
+  - name: stock_universe
+    description: >-
+      S&P 500 constituents with company name and GICS sector, from
+      https://github.com/datasets/s-and-p-500-companies (public domain).
+    columns:
+      - name: symbol
+        tests: [not_null, unique]
+      - name: sector
+        tests: [not_null]

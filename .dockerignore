@@ -1,0 +1,4 @@
+*
+!dbt_project
+dbt_project/logs
+dbt_project/target

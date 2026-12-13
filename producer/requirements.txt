@@ -1,3 +1,5 @@
 confluent-kafka>=2.3,<3.0
-pandas>=2.2,<3.0
-yfinance>=0.2.54,<0.3.0
+exchange-calendars>=4.5,<5.0
+pandas>=2.2,<4.0
+websockets>=13,<18
+yfinance>=1.6,<2.0

@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "Stock Pipeline",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "stocks",
+      "Username": "admin",
+      "SSLMode": "prefer"
+    }
+  }
+}

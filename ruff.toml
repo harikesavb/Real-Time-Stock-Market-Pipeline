@@ -1,0 +1,8 @@
+line-length = 120
+target-version = "py311"
+src = ["producer", "consumer", "dashboard"]
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# datetime.UTC is only a shorter name for timezone.utc, which the code uses throughout.
+ignore = ["UP017"]

@@ -1,40 +1,85 @@
 version: 2
 
 models:
-  - name: moving_average
-    description: Rolling 5-minute and 15-minute moving averages for each tracked stock.
+  - name: minute_bars
+    description: One-minute OHLCV bars of the last few days, including the minute in progress.
+
+  - name: latest_quotes
+    description: Latest price, session range and day change for each symbol.
     columns:
       - name: symbol
-        description: Stock ticker symbol.
-      - name: event_timestamp
-        description: UTC event timestamp.
+        description: Ticker symbol.
+        tests: [not_null, unique]
+      - name: latest_price
+        description: Most recent price, extended hours included.
+        tests: [positive_value]
+      - name: day_percent_change
+        description: Percentage change versus the prior session's close.
+      - name: baseline_price
+        description: Price one hour before the latest event.
+
+  - name: moving_average
+    description: Five-minute and fifteen-minute moving averages of one-minute closes.
+    columns:
       - name: actual_price
-        description: Observed stock price at the event time.
+        description: Closing price of the minute.
       - name: moving_average_5m
-        description: Rolling 5-minute moving average.
+        description: Average close over the last 5 minutes.
       - name: moving_average_15m
-        description: Rolling 15-minute moving average.
+        description: Average close over the last 15 minutes.
 
   - name: top_gainers_losers
-    description: Top five gainers and losers based on latest price compared with a one-hour baseline.
+    description: Ten strongest gainers and losers versus the previous close.
     columns:
       - name: symbol
-        description: Stock ticker symbol.
+        description: Ticker symbol.
+        tests: [not_null, unique]
       - name: direction
-        description: Indicates whether the stock is a gainer or loser.
-      - name: percent_change
-        description: Percentage price change versus the one-hour baseline.
+        description: Whether the stock rose or fell. Unchanged stocks are not listed.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["gainer", "loser"]
       - name: rank
         description: Rank within gainers or losers.
 
+  - name: sector_performance
+    description: Average day change and number of rising and falling stocks per sector.
+    columns:
+      - name: sector
+        description: GICS sector.
+        tests: [not_null, unique]
+
   - name: volume_spikes
-    description: Events where current volume is more than two times the rolling one-hour average volume.
+    description: Minute volume of the latest trading day compared with the preceding hour.
     columns:
       - name: symbol
-        description: Stock ticker symbol.
-      - name: event_timestamp
-        description: UTC event timestamp.
+        description: Ticker symbol.
+        tests: [not_null]
       - name: spike_ratio
-        description: Ratio of current volume to the rolling one-hour average.
+        description: Minute volume divided by the preceding hour's average.
+        tests: [non_negative_value]
       - name: is_volume_spike
-        description: Boolean indicator for detected spikes.
+        description: True when volume is more than twice that average.
+
+  - name: daily_bars
+    description: Five years of trading days, including the day in progress.
+    columns:
+      - name: symbol
+        description: Ticker symbol.
+        tests: [not_null]
+      - name: is_complete
+        description: False for the day in progress, whose figures still move.
+
+  - name: stock_statistics
+    description: 52-week range, average volume and reference closes per symbol.
+    columns:
+      - name: symbol
+        description: Ticker symbol.
+        tests: [not_null, unique]
+      - name: year_high
+        description: Highest price of the last 52 weeks.
+        tests: [positive_value]
+      - name: year_low
+        description: Lowest price of the last 52 weeks.
+        tests: [positive_value]

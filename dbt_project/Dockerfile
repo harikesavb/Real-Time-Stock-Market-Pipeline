@@ -11,8 +11,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY dbt_project/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --retries 10 --timeout 60 -r /tmp/requirements.txt
 
 COPY dbt_project /app/dbt_project
 
-CMD ["sleep", "infinity"]
+CMD ["sh", "/app/dbt_project/entrypoint.sh"]

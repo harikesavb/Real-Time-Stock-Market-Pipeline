@@ -1,318 +1,195 @@
 # Real-Time Stock Market Data Engineering Pipeline
 
-This project streams near-real-time stock market data for `AAPL`, `GOOGL`, `MSFT`, `AMZN`, and `TSLA`, stores raw events in PostgreSQL, transforms them with dbt, orchestrates scheduled runs with Kestra, and visualizes the curated models in Grafana. Everything runs locally with Docker Compose and has no cloud infrastructure dependency.
+Streams live prices for the whole S&P 500 from Yahoo Finance through Kafka into PostgreSQL, models them with dbt, orchestrates the work with Kestra, and shows everything in a live web dashboard. It runs locally with Docker Compose and needs no cloud account or API key.
 
 ## Architecture
 
 ```text
-yfinance API
-     |
-     v
-Kafka Producer (Python)
-     |
-     v
-Apache Kafka
-     |
-     v
-Kafka Consumer (Python)
-     |
-     v
-PostgreSQL (raw_stock_prices)
-     |
-     v
-Kestra (orchestrates)
-     |
-     v
-dbt run -> dbt test
-     |
-     v
-PostgreSQL (mart models)
-     |
-     v
-Grafana Dashboard
+Yahoo Finance
+  |  live trades (WebSocket)  +  one-minute and daily bars (history and corrections)
+  v
+Producer (Python)
+  |
+  v
+Kafka: stock_prices, stock_bars, stock_daily
+  |                              \
+  v                               \  live trades, pushed straight to the browser
+Consumer (Python)                  \
+  |                                 v
+  v                              Dashboard (FastAPI, WebSocket) --> http://localhost:8000
+PostgreSQL raw tables               ^
+  |                                 |
+  v                                 |
+dbt live views ---------------------+
+  ^
+  |
+Kestra (health checks, dbt run, dbt test)
 ```
 
-## Why These Tools
+The dashboard reads live trades from Kafka directly, so a price is on screen before it is in the database. The dbt models are views, so they are current at every query and not only after the next dbt run.
 
-Each tool in this project was chosen to solve a specific part of the pipeline:
+| Tool | What it does here |
+| --- | --- |
+| Python | Producer, consumer and dashboard server |
+| Kafka and ZooKeeper | Decouple collecting prices from storing and showing them |
+| PostgreSQL | Warehouse for raw events, dbt models and Kestra metadata |
+| dbt | Staging and mart models, the S&P 500 list, and data tests |
+| Kestra | Runs ingestion checks, dbt builds and dbt tests on a schedule |
+| pgAdmin | Browser access to the database |
 
-- `yfinance`: used as the market data source because it is simple for pulling stock prices in a local project without needing a paid market data provider.
-- `Python`: used for the producer and consumer because it is quick to develop with, has strong Kafka and PostgreSQL libraries, and fits well for lightweight data services.
-- `Kafka`: used as the streaming layer to decouple data collection from data storage and to simulate a real event-driven pipeline.
-- `ZooKeeper`: used because this project runs Kafka in the classic ZooKeeper-based deployment model requested for the pipeline.
-- `PostgreSQL`: used as the warehouse to store both raw ingested events and transformed analytics models in one reliable relational database.
-- `dbt`: used to transform raw stock records into clean staging and mart models so the business logic stays modular, testable, and SQL-first.
-- `Kestra`: used to orchestrate ingestion checks, `dbt run`, and `dbt test` on schedules so the pipeline works automatically end to end.
-- `Grafana`: used to turn the transformed PostgreSQL models into a live dashboard for monitoring trends, gainers and losers, moving averages, and volume spikes.
-- `Docker Compose`: used to run the whole stack locally with one command so every service starts in a consistent environment without manual setup.
+## Quick start
 
-## Prerequisites
-
-- Docker Desktop or Docker Engine
-- Docker Compose
-- Internet access for pulling Docker images and Yahoo Finance data
-- The following local ports available: `3000`, `5050`, `5432`, and `8080`
-
-## Step-by-Step Startup Guide
-
-Follow these steps from a clean terminal session.
-
-### 1. Open the project folder
-
-If you already have the project locally, open a terminal in the `stock_pipeline` folder.
-
-```powershell
-cd path\to\stock_pipeline
-```
-
-If you are cloning it for the first time:
-
-```powershell
-git clone <repo-url>
-cd stock_pipeline
-```
-
-### 2. Create the environment file
-
-Create a local `.env` file from the example file.
-
-PowerShell:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Bash:
+You need Docker with Compose, about 4 GB of memory for Docker, and free local ports `5050`, `5432`, `8000` and `8080`.
 
 ```bash
 cp .env.example .env
-```
-
-### 3. Review the default credentials
-
-The stack will start with these default credentials unless you change them in `.env`:
-
-- PostgreSQL: `admin / admin`
-- pgAdmin: `admin@stockpipeline.com / admin`
-- Grafana: `admin / admin`
-- Kestra: `admin@kestra.io / Admin1234`
-
-### 4. Start the full project
-
-Build and start every service in the background:
-
-```powershell
 docker compose up -d --build
 ```
 
-If your machine uses the legacy Compose binary, you can use:
+In PowerShell, use `Copy-Item .env.example .env` for the first command.
 
-```powershell
-docker-compose up -d --build
+Open http://localhost:8000. Prices appear within a minute of the containers starting. History for all 503 stocks and the market indexes then loads in the background: first five trading days of one-minute bars, then five years of daily bars, about six minutes in total. A banner shows the progress, and the stock you open is loaded first.
+
+| Service | Address | Default sign-in |
+| --- | --- | --- |
+| Dashboard | http://localhost:8000 | none |
+| Kestra | http://localhost:8080 | `admin@kestra.io` / `Admin1234` |
+| pgAdmin | http://localhost:5050 | `admin@stockpipeline.com` / `admin` |
+| PostgreSQL | `localhost:5432`, database `stocks` | `admin` / `admin` |
+
+pgAdmin already has the database registered and asks only for the PostgreSQL password.
+
+All ports listen on this computer only. Before setting `BIND_ADDRESS=0.0.0.0` to open them to your network, change every password in `.env`, and note that the dashboard itself has no sign-in.
+
+## Dashboard
+
+- **Markets**: the main indexes, a map of every stock colored by its change today, sector averages, top gainers and losers for the day or the last hour, and volume spikes. Point at a tile for a summary. Select a sector to focus the map, a tile to open the stock, or a spike to jump to that exact minute on the chart.
+- **Stock**: candle, line, comparison and table views from one hour to five years, with moving averages, extended hours, the 52-week range, the most traded stocks of the same sector, live trades, a watchlist and CSV export.
+- **Price alerts**: on the Stock page, enter a price to be told when the stock reaches it. Each alert goes off once. The server checks every trade, so alerts also work with the page closed, as long as the stack is running. If you allow browser notifications, an open tab in the background can notify you too.
+- **Screener**: every stock in one live table. Sort by any column, filter by sector, change, or closeness to the day's or the 52-week high and low, and export the result.
+- **Pipeline**: the health of every stage, throughput, delays, recent Kestra runs, and a button that runs the full dbt pipeline.
+
+Press `/` anywhere to search. The theme, watchlist and chart settings are remembered in your browser.
+
+The US market trades from 9:30 AM to 4:00 PM Eastern, with extended hours from 4:00 AM to 8:00 PM. Outside those hours stock prices do not move, and the dashboard shows the last session. To see live trades at any time, add a crypto pair such as `BTC-USD` to `STOCKS`.
+
+## Configuration
+
+Settings live in `.env`. Run `docker compose up -d` after changing them.
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `STOCKS` | Yahoo Finance symbols, separated by commas. `SP500` adds every S&P 500 company. Symbols listed first load first. | `AAPL,GOOGL,MSFT,AMZN,TSLA,SP500` |
+| `INDEXES` | Market indexes shown above the map | `^GSPC,^IXIC,^DJI,^RUT,^VIX` |
+| `BACKFILL_DAYS` | Trading days of one-minute history loaded at startup, 1 to 7 | `5` |
+| `TRADE_RETENTION_DAYS` | Days to keep individual trades | `3` |
+| `BAR_RETENTION_DAYS` | Days to keep one-minute bars | `30` |
+| `KAFKA_TOPIC`, `KAFKA_BARS_TOPIC`, `KAFKA_DAILY_TOPIC` | Topics for trades, one-minute bars and daily bars | `stock_prices`, `stock_bars`, `stock_daily` |
+| `BIND_ADDRESS` | Address the ports are published on | `127.0.0.1` |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Database sign-in used by every service | `admin`, `admin`, `stocks` |
+| `KESTRA_ADMIN_USERNAME`, `KESTRA_ADMIN_PASSWORD` | Kestra sign-in | see above |
+| `KESTRA_POSTGRES_SCHEMA` | Schema for Kestra's own tables | `kestra` |
+| `PGADMIN_DEFAULT_EMAIL`, `PGADMIN_DEFAULT_PASSWORD` | pgAdmin sign-in | see above |
+
+PostgreSQL and pgAdmin read their sign-in only when their volumes are first created. If you change `POSTGRES_USER`, also change `Username` in `pgadmin/servers.json`.
+
+The S&P 500 list, with names and sectors, is the dbt seed `dbt_project/seeds/stock_universe.csv`. Edit it when the index changes.
+
+## Data model
+
+Raw tables, written by the consumer:
+
+- `raw_stock_prices`: individual trades, one partition per day.
+- `raw_minute_bars`: one row per stock and minute. Live trades build the current bar, and Yahoo's official bar replaces it about a minute later.
+- `raw_daily_bars`: one row per stock and finished trading day, for five years. Reloaded once a day, which also picks up stock splits.
+- `pipeline_metrics`: throughput and delays per minute.
+
+The dashboard keeps its price alerts in `price_alerts`.
+
+dbt models in the `mart` schema, all views:
+
+| Model | Contents |
+| --- | --- |
+| `minute_bars` | Cleaned one-minute bars |
+| `daily_bars` | Daily bars, with the day in progress added from the one-minute bars |
+| `stock_statistics` | 52-week high and low, average volume, and the closes that yearly and monthly changes are measured from |
+| `latest_quotes` | Latest price, previous close and day figures per stock |
+| `top_gainers_losers` | The ten largest rises and falls of the day |
+| `sector_performance` | Average change and number of rising and falling stocks per sector |
+| `moving_average` | 5-minute and 15-minute moving averages |
+| `volume_spikes` | Each minute's volume against the hour before it |
+
+For example:
+
+```bash
+docker compose exec postgres psql -U admin -d stocks -c "select * from mart.top_gainers_losers"
 ```
 
-### 5. Wait for the containers to become healthy
+## Kestra flows
 
-Check the running services:
+All flows are in the `stock_pipeline` namespace and load from `kestra/flows` when Kestra starts. After editing one, run `docker compose restart kestra`.
 
-```powershell
-docker compose ps
+| Flow | Schedule |
+| --- | --- |
+| `01_ingest_check` | Every 2 minutes; checks the consumer's health |
+| `02_dbt_run` | Every 5 minutes, except when `04_full_pipeline` runs |
+| `03_dbt_test` | After each successful `02_dbt_run` |
+| `04_full_pipeline` | Every 15 minutes; check, build and test in order |
+
+Run `04_full_pipeline` at any time from the dashboard's Pipeline page or from Kestra.
+
+The flows use the `stock_pipeline-dbt` image, so after changing a dbt model, rebuild it:
+
+```bash
+docker compose up -d --build dbt
 ```
 
-You should see these services:
+## Reliability
 
-- `zookeeper`
-- `kafka`
-- `postgres`
-- `pgadmin`
-- `producer`
-- `consumer`
-- `dbt`
-- `kestra`
-- `grafana`
+- Trades carry the time they happened, and nothing is invented while the market is closed.
+- The consumer moves its Kafka position only after rows are stored, and storing the same event twice has no effect. Restarting Kafka, PostgreSQL or the consumer loses no trades that reached Kafka.
+- Malformed events are counted, logged and skipped, so one bad message cannot block the rest.
+- Every live connection reconnects by itself. Gaps are filled from Yahoo's official bars.
 
-Expected healthy services:
+## Development
 
-- `postgres`
-- `kafka`
-- `consumer`
+```bash
+pip install -r requirements-dev.txt
+ruff check
+pytest
 
-The first startup can take a little longer because Docker may need to download images and initialize PostgreSQL.
-
-### 6. Confirm that ingestion is running
-
-Watch the producer and consumer logs:
-
-```powershell
-docker compose logs -f producer consumer
-```
-
-You should start seeing log lines showing:
-
-- the producer publishing stock snapshots to Kafka
-- the consumer storing records in PostgreSQL
-
-Press `Ctrl+C` to stop following the logs without stopping the containers.
-
-### 7. Open the project services in your browser
-
-Use these URLs after the stack is up:
-
-- pgAdmin: http://localhost:5050
-- Grafana: http://localhost:3000
-- Kestra: http://localhost:8080
-
-PostgreSQL is not a browser-based service. Connect to it with pgAdmin, `psql`, or another SQL client on `localhost:5432`.
-
-## Service URLs
-
-- pgAdmin: http://localhost:5050
-  - Username: `admin@stockpipeline.com`
-  - Password: `admin`
-- Grafana: http://localhost:3000
-  - Username: `admin`
-  - Password: `admin`
-- Kestra: http://localhost:8080
-  - Username: `admin@kestra.io`
-  - Password: `Admin1234`
-- PostgreSQL: `localhost:5432`
-
-### 8. Connect to PostgreSQL from pgAdmin
-
-1. Open http://localhost:5050.
-2. Sign in with the pgAdmin credentials.
-3. Click `Add New Server`.
-4. In `General`, enter a name such as `Stock Pipeline Postgres`.
-5. In `Connection`, use:
-   - Host: `postgres`
-   - Port: `5432`
-   - Maintenance database: `stocks`
-   - Username: `admin`
-   - Password: `admin`
-6. Click `Save`.
-
-If you connect from a desktop database client on your host machine instead of pgAdmin in Docker, use `localhost` as the host.
-
-### 9. Verify that data exists in PostgreSQL
-
-Run this command to confirm raw stock events are being written:
-
-```powershell
-docker compose exec postgres psql -U admin -d stocks -c "select count(*) from raw_stock_prices;"
-```
-
-To list the project schemas and main relations:
-
-```powershell
-docker compose exec postgres psql -U admin -d stocks -c "\dt public.*"
-docker compose exec postgres psql -U admin -d stocks -c "\dt mart.*"
-docker compose exec postgres psql -U admin -d stocks -c "\dv staging.*"
-```
-
-### 10. Let Kestra and dbt build the analytics layer
-
-After startup:
-
-- the producer keeps sending stock data every 10 seconds
-- the consumer keeps writing raw events into PostgreSQL
-- `02_dbt_run` runs every 5 minutes
-- `03_dbt_test` runs after successful `02_dbt_run`
-- `04_full_pipeline` runs every 15 minutes
-
-If you do not want to wait for the schedule, open Kestra and manually run `04_full_pipeline`.
-
-### 11. Run dbt manually if needed
-
-The dbt container stays idle so Kestra can call it, but you can still run dbt yourself:
-
-```powershell
-docker compose exec dbt dbt run --project-dir /app/dbt_project --profiles-dir /app/dbt_project
 docker compose exec dbt dbt test --project-dir /app/dbt_project --profiles-dir /app/dbt_project
+docker compose logs -f producer consumer dashboard
 ```
 
-### 12. Stop, restart, or rebuild the project
+`tests/smoke/smoke.py` checks the whole path from Kafka to the browser with made-up events, in a separate Compose project with its own empty volumes. It uses the same container names, so run `docker compose down` first. Your stored data is not touched.
 
-Stop the stack without deleting data:
-
-```powershell
-docker compose down
+```bash
+docker compose build
+python tests/smoke/smoke.py
 ```
 
-Restart the full stack:
+GitHub Actions runs the linter, the unit tests and this check on every push (`.github/workflows/ci.yml`).
 
-```powershell
-docker compose down
-docker compose up -d
-```
+The dashboard is plain HTML, CSS and JavaScript modules in `dashboard/static`, with no build step. Rebuild with `docker compose up -d --build dashboard`.
 
-Rebuild and restart everything:
+Stop the stack with `docker compose down`. Adding `-v` also deletes all stored data.
 
-```powershell
-docker compose up -d --build
-```
+## Troubleshooting
 
-Stop the stack and delete all Docker volumes:
+| Symptom | Cause and fix |
+| --- | --- |
+| No live trades | The market is probably closed; the header shows when it opens. `docker compose logs producer` shows feed problems. |
+| Header says "Price feed is delayed" | Yahoo's stream dropped. One-minute bars continue while it reconnects. |
+| History loads slowly | Yahoo limits requests. The producer pauses and continues by itself when told to slow down. |
+| "port is already allocated" | Another program uses `5050`, `5432`, `8000` or `8080`. Stop it or change the left-hand port in `docker-compose.yml`. |
+| dbt fails with "cannot change data type of view column" | The database was created by an older version. Run `docker compose exec dbt dbt run --full-refresh --project-dir /app/dbt_project --profiles-dir /app/dbt_project`. |
+| Image downloads time out | Run the same command again; finished layers are kept. |
 
-```powershell
-docker compose down -v
-```
+## Limits
 
-## What Starts Automatically
+- Yahoo Finance is a free, unofficial feed for personal use. It usually delivers a trade within a few seconds and gives no guarantees.
+- Yahoo streams price updates, not every single trade on the exchange.
+- Daily volume adds up one-minute bars, so it can be below the official total.
 
-- pgAdmin starts with the stack so you can inspect PostgreSQL in the browser.
-- The Python producer fetches market data every 10 seconds and publishes it to Kafka.
-- The Python consumer subscribes to Kafka, writes idempotent records into PostgreSQL, manages monthly partitions, and exposes `GET /health`.
-- Kestra starts in standalone mode, then bootstraps and syncs all flow YAML files from `/app/flows`.
-- Grafana auto-provisions the PostgreSQL datasource and the stock dashboard.
-
-## Kestra Flows
-
-The following flows are visible in the Kestra UI under the `stock_pipeline` namespace:
-
-- `01_ingest_check`: checks the consumer health endpoint every 2 minutes.
-- `02_dbt_run`: runs `dbt run` every 5 minutes.
-- `03_dbt_test`: runs `dbt test` after successful standalone `02_dbt_run` executions.
-- `04_full_pipeline`: runs the end-to-end sequence every 15 minutes and can also be triggered manually.
-
-### Manually Trigger a Flow
-
-1. Open http://localhost:8080.
-2. Navigate to the `stock_pipeline` namespace.
-3. Open the flow you want to run.
-4. Click `Execute`.
-
-For an end-to-end manual run, execute `04_full_pipeline`.
-
-## Environment Variables
-
-The stack reads all credentials and runtime settings from `.env`.
-
-- `POSTGRES_USER`: PostgreSQL username used by the app, dbt, Kestra, and Grafana.
-- `POSTGRES_PASSWORD`: PostgreSQL password.
-- `POSTGRES_DB`: PostgreSQL database name.
-- `KAFKA_TOPIC`: Kafka topic used for stock price events.
-- `STOCKS`: comma-separated list of ticker symbols to track.
-- `KESTRA_POSTGRES_SCHEMA`: PostgreSQL schema reserved for Kestra metadata tables.
-- `KESTRA_ADMIN_USERNAME`: Kestra UI and API username.
-- `KESTRA_ADMIN_PASSWORD`: Kestra UI and API password.
-- `GRAFANA_ADMIN_USER`: Grafana admin username.
-- `GRAFANA_ADMIN_PASSWORD`: Grafana admin password.
-- `PGADMIN_DEFAULT_EMAIL`: pgAdmin login email.
-- `PGADMIN_DEFAULT_PASSWORD`: pgAdmin login password.
-
-
-## Dashboard Panels
-
-The prebuilt Grafana dashboard contains:
-
-- Live Price Line Chart: last-hour price movement by symbol.
-- Top Gainers & Losers Table: latest versus one-hour baseline ranking.
-- Volume Spike Bar Chart: spike counts per symbol inside the dashboard time range.
-- Moving Average vs Actual Price: actual price, 5-minute MA, and 15-minute MA for the selected symbol.
-
-## Operational Notes
-
-- The pipeline uses Confluent Kafka `7.6.1` to satisfy the requested Kafka-plus-ZooKeeper deployment model.
-- The consumer table is monthly partitioned by `event_timestamp`.
-- Duplicate events are skipped with `ON CONFLICT (symbol, event_timestamp) DO NOTHING`.
-- Because PostgreSQL partitioned tables require the partition key to participate in the primary key, `raw_stock_prices` uses an identity `id` plus a composite primary key that includes `event_timestamp`.
+Charts use [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) under the Apache 2.0 license, included in `dashboard/static/vendor`.

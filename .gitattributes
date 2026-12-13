@@ -1,0 +1,8 @@
+# Shell scripts run inside Linux containers and must keep LF endings on Windows.
+* text=auto
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sql text eol=lf
+dashboard/static/vendor/** -text

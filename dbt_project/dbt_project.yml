@@ -1,22 +1,38 @@
 name: stock_pipeline
-version: 1.0.0
+version: 1.1.0
 config-version: 2
 
 profile: stock_pipeline
 
 model-paths: ["models"]
 macro-paths: ["macros"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
 target-path: "target"
 clean-targets:
   - "target"
   - "dbt_packages"
   - "logs"
 
+vars:
+  # How much history the live marts cover. Older rows stay in raw_stock_prices.
+  lookback_days: 7
+
+flags:
+  send_anonymous_usage_stats: false
+
+# Every model is a live view, so queries always see the latest event instead of the
+# result of the last scheduled run. See macros/live_view.sql.
 models:
   stock_pipeline:
+    +materialized: live_view
     staging:
       +schema: staging
-      +materialized: view
     marts:
       +schema: mart
-      +materialized: table
+
+seeds:
+  stock_pipeline:
+    +schema: mart
+    +column_types:
+      symbol: varchar(10)

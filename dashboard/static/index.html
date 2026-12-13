@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stock Market Pipeline</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <script src="/static/theme.js"></script>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/vendor/lightweight-charts-5.4.0.js" defer></script>
+  <script src="/static/js/main.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/markets">Stock Market Pipeline</a>
+    <nav class="tabs" aria-label="Views">
+      <a href="#/markets" data-view="markets">Markets</a>
+      <a href="#/stock" data-view="stock">Stock</a>
+      <a href="#/screener" data-view="screener">Screener</a>
+      <a href="#/pipeline" data-view="pipeline">Pipeline</a>
+    </nav>
+    <div class="search">
+      <input id="search" type="search" placeholder="Find a stock ( / )" aria-label="Find a stock" role="combobox"
+             aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+      <ul id="search-results" role="listbox" aria-label="Matching stocks" hidden></ul>
+    </div>
+    <p class="market" id="market"><span class="dot" aria-hidden="true"></span><span id="market-text">Checking market hours</span></p>
+    <p class="link" id="link" role="status"><span class="dot" aria-hidden="true"></span><span id="link-text">Connecting</span></p>
+    <button type="button" class="button" id="theme">Light theme</button>
+  </header>
+
+  <p class="banner" id="loading" role="status" hidden></p>
+
+  <main>
+    <section class="view" id="markets" aria-label="Markets" hidden>
+      <div class="indexes" id="indexes"></div>
+      <div class="card map-card">
+        <div class="card-head">
+          <h1>S&amp;P 500 map</h1>
+          <p class="breadth" id="breadth"></p>
+          <div class="scale" aria-hidden="true"><span>−3%</span><span class="ramp"></span><span>+3%</span></div>
+        </div>
+        <div class="map" id="map"></div>
+      </div>
+      <aside class="card" aria-labelledby="sectors-title">
+        <div class="card-head"><h2 id="sectors-title">Sectors</h2></div>
+        <p class="muted pad">Average change today. Select one to focus the map.</p>
+        <ul class="sectors" id="sectors"></ul>
+      </aside>
+      <div class="card">
+        <div class="card-head">
+          <h2>Top gainers</h2>
+          <div class="segmented" id="movers-period" role="group" aria-label="Period for gainers and losers">
+            <button type="button" value="day">Today</button>
+            <button type="button" value="hour">Last hour</button>
+          </div>
+        </div>
+        <ul class="rows" id="gainers"></ul>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Top losers</h2></div>
+        <ul class="rows" id="losers"></ul>
+      </div>
+      <div class="card spikes-card">
+        <div class="card-head"><h2>Volume spikes</h2></div>
+        <p class="muted pad">Busiest minute against the hour before it. The close is excluded.</p>
+        <ul class="rows" id="spikes"></ul>
+      </div>
+    </section>
+
+    <section class="view" id="stock" aria-label="Stock" hidden>
+      <div class="column">
+        <nav class="card" aria-labelledby="watchlist-title">
+          <div class="card-head"><h2 id="watchlist-title">Watchlist</h2></div>
+          <ul class="watchlist" id="watchlist"></ul>
+        </nav>
+        <div class="card">
+          <div class="card-head"><h2>Price alerts</h2></div>
+          <form class="alert-form" id="alert-form">
+            <label for="alert-price">Alert me at</label>
+            <input id="alert-price" type="number" min="0.01" step="0.01" required autocomplete="off">
+            <button type="submit" class="button">Add</button>
+          </form>
+          <p class="muted pad" id="alert-note" role="status"></p>
+          <ul class="alerts" id="alerts"></ul>
+        </div>
+      </div>
+      <div class="card chart-card">
+        <div class="headline">
+          <div>
+            <h1><span id="symbol"></span> <span class="company" id="company"></span></h1>
+            <p class="price"><span id="price">–</span> <span class="change" id="change"></span></p>
+            <p class="muted" id="as-of">&nbsp;</p>
+          </div>
+          <button type="button" class="button" id="star">Add to watchlist</button>
+          <button type="button" class="button" id="download-bars">Download CSV</button>
+          <dl class="stats" id="stats"></dl>
+        </div>
+        <div class="toolbar" role="toolbar" aria-label="Chart options">
+          <div class="segmented" data-option="range" role="group" aria-label="Range">
+            <button type="button" value="1H">1H</button>
+            <button type="button" value="1D">1D</button>
+            <button type="button" value="5D">5D</button>
+            <button type="button" value="1M">1M</button>
+            <button type="button" value="6M">6M</button>
+            <button type="button" value="1Y">1Y</button>
+            <button type="button" value="5Y">5Y</button>
+          </div>
+          <div class="segmented" data-option="interval" role="group" aria-label="Bar interval">
+            <button type="button" value="1">1m</button>
+            <button type="button" value="5">5m</button>
+            <button type="button" value="15">15m</button>
+            <button type="button" value="60">1h</button>
+            <button type="button" value="D">1 day</button>
+            <button type="button" value="W">1 week</button>
+          </div>
+          <div class="segmented" data-option="chart" role="group" aria-label="Chart type">
+            <button type="button" value="candles">Candles</button>
+            <button type="button" value="line">Line</button>
+            <button type="button" value="compare">Compare</button>
+            <button type="button" value="table">Table</button>
+          </div>
+          <label class="toggle"><input type="checkbox" id="averages"> Averages</label>
+          <label class="toggle"><input type="checkbox" id="extended"> Extended hours</label>
+        </div>
+        <div class="plot">
+          <p class="legend" id="legend"></p>
+          <div id="chart"></div>
+          <div id="bars-table" hidden tabindex="0" role="region" aria-label="Price history table"></div>
+          <p class="notice" id="notice">Loading price history</p>
+        </div>
+      </div>
+      <div class="column">
+        <div class="card">
+          <div class="card-head"><h2>52-week range</h2></div>
+          <div class="year-range" id="year-range"></div>
+          <p class="year-ends muted"><span id="year-low"></span><span id="year-high"></span></p>
+          <dl class="figures">
+            <div><dt>1 month</dt><dd id="change-month"></dd></div>
+            <div><dt>This year</dt><dd id="change-ytd"></dd></div>
+            <div><dt>1 year</dt><dd id="change-year"></dd></div>
+            <div><dt>Average daily volume</dt><dd id="average-volume"></dd></div>
+          </dl>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2 id="peers-title"></h2></div>
+          <ul class="rows" id="peers"></ul>
+        </div>
+        <div class="card tape-card">
+          <div class="card-head"><h2>Live trades</h2></div>
+          <p class="muted pad" id="tape-note"></p>
+          <ul class="rows tape" id="tape"></ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="screener" aria-label="Screener" hidden>
+      <div class="card">
+        <div class="filters">
+          <h1>Screener</h1>
+          <input id="filter-text" type="search" placeholder="Symbol or company" aria-label="Filter by symbol or company" autocomplete="off" spellcheck="false">
+          <select id="filter-sector" aria-label="Sector"></select>
+          <select id="filter-change" aria-label="Change today">
+            <option value="">Any change today</option>
+            <option value="up">Rising</option>
+            <option value="down">Falling</option>
+            <option value="up2">Up more than 2%</option>
+            <option value="down2">Down more than 2%</option>
+          </select>
+          <select id="filter-range" aria-label="Position in the price range">
+            <option value="">Any price level</option>
+            <option value="yearHigh">Within 5% of 52-week high</option>
+            <option value="yearLow">Within 5% of 52-week low</option>
+            <option value="high">Near today's high</option>
+            <option value="low">Near today's low</option>
+          </select>
+          <p class="muted" id="match-count" role="status"></p>
+          <button type="button" class="button push" id="download-screener">Download CSV</button>
+        </div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="All stocks">
+          <table id="screener-table"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="pipeline" aria-label="Pipeline" hidden>
+      <div class="card stages-card">
+        <div class="card-head">
+          <h1>Pipeline</h1>
+          <p class="muted" id="run-note" role="status"></p>
+          <button type="button" class="button primary push" id="run">Run dbt pipeline now</button>
+        </div>
+        <ol class="stages" id="stages"></ol>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Trades stored per minute</h2></div>
+        <div class="small-chart" id="trades-chart"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Bars stored per minute</h2></div>
+        <div class="small-chart" id="bars-chart"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Delay per trade</h2><p class="keys" id="delay-keys"></p></div>
+        <div class="small-chart" id="delay-chart"></div>
+      </div>
+      <div class="card runs-card">
+        <div class="card-head">
+          <h2>Recent Kestra runs</h2>
+          <a class="push" href="http://localhost:8080" target="_blank" rel="noreferrer">Open Kestra</a>
+        </div>
+        <div class="table-scroll">
+          <table id="runs"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div class="hover-card" id="hover-card" hidden></div>
+  <div class="toasts" id="toasts" role="status"></div>
+
+  <footer>
+    Prices from Yahoo Finance, for information only. Times are US Eastern. Daily figures include extended hours, and
+    volume adds up one-minute bars, so it can be below the official total.
+    Charts by <a href="https://www.tradingview.com/" rel="noreferrer">TradingView</a> Lightweight Charts™.
+  </footer>
+  <noscript>This dashboard needs JavaScript to show live prices.</noscript>
+</body>
+</html>

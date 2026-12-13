@@ -1,19 +1,43 @@
+# Ports are published on 127.0.0.1 only, because the default credentials are public.
+# Set BIND_ADDRESS=0.0.0.0 in .env to reach the stack from other machines, and change
+# every password first.
+
+x-service: &service
+  restart: unless-stopped
+  networks:
+    - stock_pipeline_net
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-postgres-client: &postgres-client
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+
 services:
   zookeeper:
+    <<: *service
     image: confluentinc/cp-zookeeper:7.6.1
     container_name: stock_pipeline_zookeeper
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
+      KAFKA_HEAP_OPTS: -Xms64m -Xmx192m
+    healthcheck:
+      test: ["CMD-SHELL", "cub zk-ready localhost:2181 5"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
 
   kafka:
+    <<: *service
     image: confluentinc/cp-kafka:7.6.1
     container_name: stock_pipeline_kafka
     depends_on:
-      - zookeeper
+      zookeeper:
+        condition: service_healthy
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
@@ -24,143 +48,181 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
     healthcheck:
-      test: ["CMD-SHELL", "cub kafka-ready -b localhost:9092 1 20"]
-      interval: 10s
+      test: ["CMD-SHELL", "cub kafka-ready -b localhost:9092 1 5"]
+      interval: 5s
       timeout: 10s
-      retries: 10
-      start_period: 20s
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
+      retries: 20
+    stop_grace_period: 30s
 
   postgres:
+    <<: *service
     image: postgres:15
     container_name: stock_pipeline_postgres
-    env_file:
-      - .env
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
       KESTRA_POSTGRES_SCHEMA: ${KESTRA_POSTGRES_SCHEMA}
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "random_page_cost=1.1", "-c", "jit=off"]
+    shm_size: 256mb
     ports:
-      - "5432:5432"
+      - "${BIND_ADDRESS:-127.0.0.1}:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./postgres/init:/docker-entrypoint-initdb.d
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
-      interval: 10s
+      # Checking over TCP skips the temporary server that runs during first-time setup.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
       timeout: 5s
-      retries: 10
-      start_period: 15s
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
+      retries: 20
 
   pgadmin:
-    image: dpage/pgadmin4:latest
+    <<: *service
+    image: dpage/pgadmin4:9.20
     container_name: stock_pipeline_pgadmin
-    env_file:
-      - .env
     environment:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@stockpipeline.com}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
-      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_DISABLE_POSTFIX: "true"
+      GUNICORN_THREADS: 4
     depends_on:
       postgres:
         condition: service_healthy
     ports:
-      - "5050:80"
+      - "${BIND_ADDRESS:-127.0.0.1}:5050:80"
     volumes:
       - pgadmin_data:/var/lib/pgadmin
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
 
   producer:
+    <<: *service
     image: stock_pipeline-producer:latest
     build:
       context: ./producer
     container_name: stock_pipeline_producer
-    env_file:
-      - .env
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      FETCH_INTERVAL_SECONDS: 10
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-stock_prices}
+      KAFKA_BARS_TOPIC: ${KAFKA_BARS_TOPIC:-stock_bars}
+      KAFKA_DAILY_TOPIC: ${KAFKA_DAILY_TOPIC:-stock_daily}
+      STOCKS: ${STOCKS}
+      INDEXES: ${INDEXES:-^GSPC,^IXIC,^DJI,^RUT,^VIX}
+      BACKFILL_DAYS: ${BACKFILL_DAYS:-5}
+      PRODUCER_HEALTH_PORT: 8082
+    volumes:
+      - ./dbt_project/seeds/stock_universe.csv:/app/stock_universe.csv:ro
     depends_on:
       kafka:
         condition: service_healthy
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8082/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
 
   consumer:
+    <<: *service
     image: stock_pipeline-consumer:latest
     build:
       context: ./consumer
     container_name: stock_pipeline_consumer
-    env_file:
-      - .env
     environment:
+      <<: *postgres-client
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: 5432
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-stock_prices}
+      KAFKA_BARS_TOPIC: ${KAFKA_BARS_TOPIC:-stock_bars}
+      KAFKA_DAILY_TOPIC: ${KAFKA_DAILY_TOPIC:-stock_daily}
       CONSUMER_GROUP_ID: stock-price-postgres-writer
       CONSUMER_HEALTH_PORT: 8081
+      TRADE_RETENTION_DAYS: ${TRADE_RETENTION_DAYS:-3}
+      BAR_RETENTION_DAYS: ${BAR_RETENTION_DAYS:-30}
     depends_on:
       kafka:
         condition: service_healthy
       postgres:
         condition: service_healthy
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8081/health').read()\""
-        ]
-      interval: 30s
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8081/health', timeout=3)"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 12
       start_period: 15s
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
 
   dbt:
+    <<: *service
     image: stock_pipeline-dbt:latest
     build:
       context: .
       dockerfile: dbt_project/Dockerfile
     container_name: stock_pipeline_dbt
-    env_file:
-      - .env
+    init: true
     environment:
       DBT_HOST: postgres
       DBT_PORT: 5432
       DBT_PROFILES_DIR: /app/dbt_project
-    command: ["sleep", "infinity"]
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     depends_on:
+      # The consumer creates the raw table that the models read.
+      consumer:
+        condition: service_healthy
+
+  dashboard:
+    <<: *service
+    image: stock_pipeline-dashboard:latest
+    build:
+      context: ./dashboard
+    container_name: stock_pipeline_dashboard
+    environment:
+      <<: *postgres-client
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-stock_prices}
+      KAFKA_BARS_TOPIC: ${KAFKA_BARS_TOPIC:-stock_bars}
+      STOCKS: ${STOCKS}
+      INDEXES: ${INDEXES:-^GSPC,^IXIC,^DJI,^RUT,^VIX}
+      KESTRA_URL: http://kestra:8080
+      KESTRA_USERNAME: ${KESTRA_ADMIN_USERNAME}
+      KESTRA_PASSWORD: ${KESTRA_ADMIN_PASSWORD}
+    volumes:
+      - ./dbt_project/seeds/stock_universe.csv:/app/stock_universe.csv:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
       postgres:
         condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
 
   kestra:
-    image: kestra/kestra:latest
+    <<: *service
+    # Kestra changes its flow syntax between major versions, so keep this pinned.
+    image: kestra/kestra:v2.0.15
     container_name: stock_pipeline_kestra
     user: root
-    env_file:
-      - .env
+    command: ["server", "standalone", "--flow-path=/app/flows", "--no-tutorials", "--worker-thread=16"]
     environment:
       ENV_POSTGRES_USER: ${POSTGRES_USER}
       ENV_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       ENV_POSTGRES_DB: ${POSTGRES_DB}
+      JAVA_OPTS: -Xms256m -Xmx1g
       KESTRA_CONFIGURATION: |
         datasources:
           postgres:
@@ -189,49 +251,24 @@ services:
             enabled: false
           ui-anonymous-usage-report:
             enabled: false
-          tutorialFlows:
-            enabled: false
-    entrypoint: ["/bin/sh", "/app/scripts/kestra-entrypoint.sh"]
     depends_on:
       postgres:
         condition: service_healthy
       dbt:
         condition: service_started
     ports:
-      - "8080:8080"
+      - "${BIND_ADDRESS:-127.0.0.1}:8080:8080"
     volumes:
       - kestra_storage:/app/storage
       - kestra_tmp:/tmp
-      - ./kestra/flows:/app/flows
-      - ./kestra/entrypoint.sh:/app/scripts/kestra-entrypoint.sh
+      - ./kestra/flows:/app/flows:ro
       - /var/run/docker.sock:/var/run/docker.sock
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
-
-  grafana:
-    image: grafana/grafana:latest
-    container_name: stock_pipeline_grafana
-    env_file:
-      - .env
-    environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports:
-      - "3000:3000"
-    volumes:
-      - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning
-      - ./grafana/provisioning/dashboards/stock_dashboard.json:/var/lib/grafana/dashboards/stock_dashboard.json
-    restart: unless-stopped
-    networks:
-      - stock_pipeline_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8081/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
 
 networks:
   stock_pipeline_net:
@@ -242,4 +279,3 @@ volumes:
   pgadmin_data:
   kestra_storage:
   kestra_tmp:
-  grafana_data:
